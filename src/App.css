@@ -1,10 +1,113 @@
-/* Your Plugin CSS */
-
 main {
   display: flex;
   flex-direction: column;
-  align-items: start;
-  padding: 0 15px 15px 15px;
   height: 100%;
-  gap: 15px;
+  overflow: hidden;
+  padding: 0;
+}
+
+.panel-content {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  gap: 16px;
+  overflow-y: auto;
+  padding: 20px;
+}
+
+.brand-watermark {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 52px;
+  padding: 0 16px;
+  background: #000;
+  color: #fff;
+}
+
+.brand-watermark img {
+  display: block;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  object-fit: contain;
+}
+
+.brand-watermark span {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+header h1,
+section h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+header p,
+.target p {
+  margin: 5px 0 0;
+  color: var(--framer-color-text-secondary, #777);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+select {
+  width: 100%;
+  min-height: 34px;
+  padding: 0 9px;
+  border: 1px solid var(--framer-color-border, #ddd);
+  border-radius: 6px;
+  background: var(--framer-color-bg, #fff);
+  color: var(--framer-color-text, #222);
+  font: inherit;
+}
+
+section {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.target {
+  padding: 11px;
+  border-radius: 7px;
+  background: var(--framer-color-bg-secondary, #f6f6f6);
+}
+
+.target .target-ready {
+  color: var(--framer-color-text, #222);
+}
+
+.framer-button-primary {
+  width: 100%;
+  min-height: 36px;
+}
+
+.message {
+  margin: -5px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.message.success {
+  color: #17834b;
+}
+
+.message.error {
+  color: #c33c35;
 }
