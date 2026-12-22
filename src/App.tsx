@@ -7,12 +7,17 @@ import {
   type Field,
 } from "@framer/plugin"
 import { useEffect, useMemo, useState } from "react"
+import logoUrl from "./assets/logo.png"
 import "./App.css"
 
 framer.showUI({ position: "top right", width: 360, height: 560 })
 
 type MappingKey = "title" | "summary" | "slug" | "thumbnail"
 type Mappings = Record<MappingKey, string>
+type SyncMessage = { kind: "success" | "error"; text: string }
+
+const lastCollectionSyncAtKey = "blogCmsSync:lastCollectionSyncAt:v1"
+const legacyItemSyncAtKey = "blogCmsSync:lastSeenUpdatedAt:v1"
 
 const initialMappings: Mappings = {
   title: "",
@@ -38,7 +43,7 @@ export function App() {
   const [selection, setSelection] = useState<CanvasNode[]>([])
   const [loading, setLoading] = useState(true)
   const [syncing, setSyncing] = useState(false)
-  const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null)
+  const [message, setMessage] = useState<SyncMessage | null>(null)
 
   const collection = useMemo(
     () => collections.find((item) => item.id === collectionId) ?? null,
@@ -101,6 +106,9 @@ export function App() {
     setSyncing(true)
     setMessage(null)
     try {
+      // Refresh the fields at sync time so fields added while the plugin is open are detected.
+      const currentFields = await collection.getFields()
+      setFields(currentFields.filter((field) => field.type !== "divider" && field.type !== "unsupported"))
       const items = await collection.getItems()
       const posts = items
         .filter((item) => !item.draft)
@@ -118,7 +126,83 @@ export function App() {
       const postsJson = JSON.stringify(posts)
       const updated = await target.setAttributes({ controls: { postsJson } })
       if (!updated) throw new Error("Framer could not update the selected component.")
-      setMessage({ kind: "success", text: `Synced ${posts.length} published post${posts.length === 1 ? "" : "s"} to BlogPagination.` })
+
+      const dateModifiedField = currentFields.find(
+        (field) => field.name.trim().toLowerCase() === "date modified" && field.type === "date",
+      )
+      const sameNameWrongType = currentFields.some(
+        (field) => field.name.trim().toLowerCase() === "date modified" && field.type !== "date",
+      )
+      if (!dateModifiedField) {
+        const reason = sameNameWrongType
+          ? 'The "Date Modified" field exists, but it is not a Date field.'
+          : `Could not find a Date field named "Date Modified" in “${collection.name}”. Check the selected collection and field name.`
+        setMessage({
+          kind: "error",
+          text: `Synced ${posts.length} published post${posts.length === 1 ? "" : "s"} to BlogPagination. Date Modified was not synced: ${reason}`,
+        })
+        return
+      }
+
+      let dateUpdated = 0
+      let dateCurrent = 0
+      const dateErrors: string[] = []
+      const lastCollectionSyncAt = await collection.getPluginData(lastCollectionSyncAtKey)
+      for (const item of items) {
+        try {
+          if (!item.updatedAt) {
+            throw new Error(`“${item.slug}” has no updatedAt timestamp.`)
+          }
+
+          const legacyItemSyncAt = await item.getPluginData(legacyItemSyncAtKey)
+          if (sameTimestamp(legacyItemSyncAt, item.updatedAt)) {
+            dateCurrent += 1
+            continue
+          }
+
+          const dateModifiedValue = item.fieldData[dateModifiedField.id]?.value
+          if (sameTimestamp(dateModifiedValue, item.updatedAt)) {
+            dateCurrent += 1
+            continue
+          }
+          if (lastCollectionSyncAt && isAtOrBefore(item.updatedAt, lastCollectionSyncAt)) {
+            dateCurrent += 1
+            continue
+          }
+
+          const updatedItem = await item.setAttributes({
+            fieldData: {
+              [dateModifiedField.id]: { type: "date", value: item.updatedAt },
+            },
+          })
+          if (!updatedItem) throw new Error("Framer could not find the CMS item after updating it.")
+          dateUpdated += 1
+        } catch (error) {
+          dateErrors.push(`${item.slug}: ${errorMessage(error, "Date Modified update failed.")}`)
+        }
+      }
+
+      // The collection-level watermark avoids interpreting this plugin's own item
+      // updates as new edits on the next sync.
+      if (dateErrors.length === 0) {
+        try {
+          const refreshedItems = await collection.getItems()
+          const timestamps = refreshedItems
+            .map((item) => item.updatedAt ? Date.parse(item.updatedAt) : Number.NaN)
+            .filter(Number.isFinite)
+          const latestTimestamp = timestamps.length ? Math.max(...timestamps) : null
+          if (latestTimestamp !== null) {
+            await collection.setPluginData(lastCollectionSyncAtKey, new Date(latestTimestamp).toISOString())
+          }
+        } catch (error) {
+          dateErrors.push(`Could not save the collection sync timestamp: ${errorMessage(error, "Refresh failed.")}`)
+        }
+      }
+
+      const summary = `BlogPagination JSON synced: ${posts.length} published post${posts.length === 1 ? "" : "s"}. Date Modified changed for ${dateUpdated} CMS item${dateUpdated === 1 ? "" : "s"}; ${dateCurrent} already current${items.length ? ` (${items.length} items checked, including drafts)` : ""}.`
+      setMessage(dateErrors.length
+        ? { kind: "error", text: `${summary} ${dateErrors.length} item${dateErrors.length === 1 ? "" : "s"} had an error: ${dateErrors.slice(0, 2).join(" ")}${dateErrors.length > 2 ? ` And ${dateErrors.length - 2} more.` : ""}` }
+        : { kind: "success", text: summary })
     } catch (error) {
       setMessage({ kind: "error", text: errorMessage(error, "Sync failed. Check your selection and try again.") })
     } finally {
@@ -171,7 +255,7 @@ export function App() {
       </div>
 
       <footer className="brand-watermark" aria-label="Blog CMS Sync">
-        <img src="/logo.png" alt="" />
+        <img src={logoUrl} alt="" />
         <span>Blog CMS Sync</span>
       </footer>
     </main>
@@ -180,4 +264,18 @@ export function App() {
 
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback
+}
+
+function sameTimestamp(left: unknown, right: string): boolean {
+  if (typeof left === "number") return Number.isFinite(left) && left === Date.parse(right)
+  if (typeof left !== "string") return false
+  const leftTime = Date.parse(left)
+  const rightTime = Date.parse(right)
+  return Number.isFinite(leftTime) && leftTime === rightTime
+}
+
+function isAtOrBefore(value: string, watermark: string): boolean {
+  const valueTime = Date.parse(value)
+  const watermarkTime = Date.parse(watermark)
+  return Number.isFinite(valueTime) && Number.isFinite(watermarkTime) && valueTime <= watermarkTime
 }
